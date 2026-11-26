@@ -3,6 +3,7 @@
  * via an isolated print window with exact CSS page sizing and print color preservation.
  */
 import { SCHOOL_LOGO_BASE64 } from "./logoBase64.js";
+import { resolveAssetUrl } from "./branding.js";
 
 export const exportEntireSchoolToPdf = ({ month, academicYear, parameters, rows }) => {
   const printWindow = window.open("", "_blank", "width=1200,height=850");
@@ -18,8 +19,10 @@ export const exportEntireSchoolToPdf = ({ month, academicYear, parameters, rows 
   } catch (e) {}
 
   const isVision = (school?.schoolSlug || school?.slug || "").toLowerCase() === "vision";
-  const schoolName = (school?.schoolName || school?.name || (isVision ? "VISION INTERNATIONAL SCHOOL" : "SCHOOL CAMPUS")).toUpperCase();
+  const schoolName = (school?.schoolName || school?.name || (isVision ? "VISION INTERNATIONAL SCHOOL" : "ARC SCHOOL")).toUpperCase();
   const trustName = school?.schoolMotto || school?.trustName || school?.motto || (isVision ? "Pokharana Educational Trust's" : "");
+  const rawLogo = school?.logoUrl || school?.logo_url;
+  const logoSrc = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/thearcschoollogo.jpeg");
   const codes = [
     school?.boardAffiliationNumber ? `CBSE Affil No: ${school.boardAffiliationNumber}` : (isVision ? "CBSE Affil No: 1131336" : null),
     school?.schoolCode ? `School Code: ${school.schoolCode}` : (isVision ? "School Code: 31323" : null),
@@ -191,9 +194,10 @@ export const exportEntireSchoolToPdf = ({ month, academicYear, parameters, rows 
         <div class="header-container">
           <div style="display:flex; align-items:center; gap:12px;">
             <img
-              src="${SCHOOL_LOGO_BASE64}"
+              src="${logoSrc}"
               alt="${schoolName}"
-              style="width:52px; height:52px; border-radius:50%; object-fit:cover; border:2px solid #15803d; background:#ffffff; box-shadow:0 1px 4px rgba(0,0,0,0.12); flex-shrink:0;"
+              style="width:52px; height:52px; border-radius:50%; object-fit:contain; border:2px solid #15803d; background:#ffffff; box-shadow:0 1px 4px rgba(0,0,0,0.12); flex-shrink:0;"
+              onerror="this.onerror=null; this.src='${isVision ? '/vis_logo.png' : '/thearcschoollogo.jpeg'}';"
             />
             <div class="header-title-box">
               ${trustName ? `<div style="font-size:8pt; font-weight:700; color:#15803d; text-transform:uppercase; letter-spacing:0.4px;">${trustName}</div>` : ""}
@@ -266,8 +270,10 @@ export const exportTeacherAnalyticsToPdf = ({ analytics }) => {
   } catch (e) {}
 
   const isVision = (school?.schoolSlug || school?.slug || "").toLowerCase() === "vision";
-  const schoolName = (school?.schoolName || school?.name || (isVision ? "VISION INTERNATIONAL SCHOOL" : "SCHOOL CAMPUS")).toUpperCase();
+  const schoolName = (school?.schoolName || school?.name || (isVision ? "VISION INTERNATIONAL SCHOOL" : "ARC SCHOOL")).toUpperCase();
   const trustName = school?.schoolMotto || school?.trustName || school?.motto || (isVision ? "Pokharana Educational Trust's" : "");
+  const rawLogo = school?.logoUrl || school?.logo_url;
+  const logoSrc = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/thearcschoollogo.jpeg");
   const codes = [
     school?.boardAffiliationNumber ? `CBSE Affil No: ${school.boardAffiliationNumber}` : (isVision ? "CBSE Affil No: 1131336" : null),
     school?.schoolCode ? `School Code: ${school.schoolCode}` : (isVision ? "School Code: 31323" : null),
@@ -457,9 +463,10 @@ export const exportTeacherAnalyticsToPdf = ({ analytics }) => {
         <div class="header-box">
           <div style="display:flex; align-items:center; gap:14px;">
             <img
-              src="${SCHOOL_LOGO_BASE64}"
+              src="${logoSrc}"
               alt="${schoolName}"
-              style="width:58px; height:58px; border-radius:50%; object-fit:cover; border:2px solid #15803d; background:#ffffff; box-shadow:0 1px 4px rgba(0,0,0,0.12); flex-shrink:0;"
+              style="width:58px; height:58px; border-radius:50%; object-fit:contain; border:2px solid #15803d; background:#ffffff; box-shadow:0 1px 4px rgba(0,0,0,0.12); flex-shrink:0;"
+              onerror="this.onerror=null; this.src='${isVision ? '/vis_logo.png' : '/thearcschoollogo.jpeg'}';"
             />
             <div class="title-area">
               ${trustName ? `<div style="font-size:8pt; font-weight:700; color:#15803d; text-transform:uppercase; letter-spacing:0.4px;">${trustName}</div>` : ""}

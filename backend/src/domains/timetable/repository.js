@@ -565,6 +565,23 @@ export async function assignAllotment(tenantId, data) {
        DO UPDATE SET teacher_id = EXCLUDED.teacher_id;`,
       [tenantId, classId, resolvedSubjectId, teacherId]
     );
+
+    // Also sync active timetable slots for this class and subject to the newly assigned teacher
+    let targetSubjectName = subjectName;
+    if (!targetSubjectName) {
+      const subRes = await pgPool.query(
+        `SELECT name FROM subject WHERE tenant_id = $1 AND id = $2 LIMIT 1;`,
+        [tenantId, resolvedSubjectId]
+      );
+      targetSubjectName = subRes.rows[0]?.name;
+    }
+    if (targetSubjectName && targetSubjectName.trim()) {
+      await pgPool.query(
+        `UPDATE timetable SET teacher_id = $1
+         WHERE tenant_id = $2 AND class_id = $3 AND LOWER(TRIM(subject)) = LOWER(TRIM($4));`,
+        [teacherId, tenantId, classId, targetSubjectName.trim()]
+      );
+    }
   } else {
     // Empty teacher -> unassign
     await pgPool.query(
@@ -955,7 +972,19 @@ export async function getWorkloadMatrix(tenantId) {
   };
 }
 
-export async function getMasterAllotmentMatrix(tenantId) {
+export async function getMasterAllotmentMatrix(tenantId, filters = {}) {
+  let ttQuery = `
+    SELECT class_id, subject, day_of_week, time_slot, date
+    FROM timetable
+    WHERE tenant_id = $1 AND (is_break IS FALSE OR is_break IS NULL) AND subject IS NOT NULL
+  `;
+  const ttParams = [tenantId];
+  if (filters?.startDate && filters?.endDate) {
+    ttParams.push(filters.startDate, filters.endDate);
+    ttQuery += ` AND date >= $2 AND date <= $3`;
+  }
+  ttQuery += `;`;
+
   const [classesRes, subjectsRes, classSubRes, subTeachRes, ttRes, classTeachersRes] = await Promise.all([
     pgPool.query(`SELECT id, name, section FROM class WHERE tenant_id = $1 ORDER BY name, section;`, [tenantId]),
     pgPool.query(`SELECT id, name, category FROM subject WHERE tenant_id = $1 ORDER BY name;`, [tenantId]),
@@ -967,12 +996,7 @@ export async function getMasterAllotmentMatrix(tenantId) {
        WHERE st.tenant_id = $1;`,
       [tenantId]
     ),
-    pgPool.query(
-      `SELECT DISTINCT class_id, subject, day_of_week, time_slot
-       FROM timetable
-       WHERE tenant_id = $1 AND (is_break IS FALSE OR is_break IS NULL) AND subject IS NOT NULL;`,
-      [tenantId]
-    ),
+    pgPool.query(ttQuery, ttParams),
     pgPool.query(
       `SELECT ct.class_id, ct.teacher_id, u.name as teacher_name
        FROM class_teachers ct
@@ -1012,14 +1036,35 @@ export async function getMasterAllotmentMatrix(tenantId) {
     };
   });
 
+  // Track which subjects are mapped to which classes
+  const subjectClassMap = new Map();
+  classSubRes.rows.forEach(cs => {
+    if (cs.subject_id && cs.class_id) {
+      if (!subjectClassMap.has(cs.subject_id)) {
+        subjectClassMap.set(cs.subject_id, new Set());
+      }
+      subjectClassMap.get(cs.subject_id).add(cs.class_id);
+    }
+  });
+  subTeachRes.rows.forEach(st => {
+    if (st.subject_id && st.class_id) {
+      if (!subjectClassMap.has(st.subject_id)) {
+        subjectClassMap.set(st.subject_id, new Set());
+      }
+      subjectClassMap.get(st.subject_id).add(st.class_id);
+    }
+  });
+
   const subjects = subjectsRes.rows.map(s => {
     const rawCat = (s.category || '').toLowerCase();
     const isAcademic = rawCat === 'academics' || rawCat === 'scholastic' || rawCat === 'academic' || rawCat === 'core';
+    const classIdSet = subjectClassMap.get(s.id) || new Set();
     return {
       id: s.id,
       name: s.name,
       category: isAcademic ? 'academics' : (s.category || 'co_curricular'),
-      originalCategory: s.category
+      originalCategory: s.category,
+      classIds: Array.from(classIdSet)
     };
   });
 
@@ -1035,13 +1080,45 @@ export async function getMasterAllotmentMatrix(tenantId) {
     teacherMap.get(key).push({ id: st.teacher_id, name: st.teacher_name });
   });
 
-  const scheduledCountMap = new Map();
+  // Group slots by week using date so historical weeks do not inflate current weekly frequency
+  const classSubjectSlots = new Map();
   ttRes.rows.forEach(t => {
     const subMatch = subjects.find(s => s.name.toLowerCase() === (t.subject || '').trim().toLowerCase());
-    if (subMatch) {
-      const key = `${t.class_id}__${subMatch.id}`;
-      scheduledCountMap.set(key, (scheduledCountMap.get(key) || 0) + 1);
+    if (!subMatch) return;
+    const key = `${t.class_id}__${subMatch.id}`;
+    if (!classSubjectSlots.has(key)) {
+      classSubjectSlots.set(key, { slotsByWeek: {}, legacySlots: new Set() });
     }
+    const stat = classSubjectSlots.get(key);
+    const slotKey = `${(t.day_of_week || '').toLowerCase()}__${t.time_slot || ''}`;
+    stat.legacySlots.add(slotKey);
+
+    let weekKey = 'routine';
+    if (t.date) {
+      const d = new Date(t.date);
+      const day = d.getDay();
+      const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+      const mon = new Date(d);
+      mon.setDate(diff);
+      weekKey = mon.toISOString().slice(0, 10);
+    }
+    if (!stat.slotsByWeek[weekKey]) {
+      stat.slotsByWeek[weekKey] = new Set();
+    }
+    stat.slotsByWeek[weekKey].add(slotKey);
+  });
+
+  const scheduledCountMap = new Map();
+  classSubjectSlots.forEach((stat, key) => {
+    const weekKeys = Object.keys(stat.slotsByWeek).sort();
+    let count = 0;
+    if (weekKeys.length > 0) {
+      const latestWeek = weekKeys[weekKeys.length - 1];
+      count = stat.slotsByWeek[latestWeek]?.size || 0;
+    } else {
+      count = stat.legacySlots.size;
+    }
+    scheduledCountMap.set(key, count);
   });
 
   const matrix = {};
@@ -1069,6 +1146,7 @@ export async function getMasterAllotmentMatrix(tenantId) {
       const primaryTeacherName = primaryTeacher ? primaryTeacher.name : '';
       const primaryTeacherShort = primaryTeacherName ? primaryTeacherName.split(/\s+/)[0] : '';
       const primaryTeacherId = primaryTeacher ? primaryTeacher.id : null;
+      const isAssigned = (subjectClassMap.get(s.id)?.has(c.id)) || (assignedTeachers.length > 0) || (scheduled > 0) || (quota > 0);
 
       classQuotas[c.id][s.id] = quota;
 
@@ -1092,6 +1170,7 @@ export async function getMasterAllotmentMatrix(tenantId) {
         quota: quota > 0 ? quota : null,
         classId: c.id,
         subjectId: s.id,
+        isAssigned: Boolean(isAssigned),
         allTeachers: assignedTeachers,
         status: scheduled === quota && quota > 0 ? 'MATCHED' : (scheduled < quota ? 'DEFICIT' : (scheduled > quota && quota > 0 ? 'EXCEEDED' : 'UNSET'))
       };

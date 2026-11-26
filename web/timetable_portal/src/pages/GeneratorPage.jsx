@@ -185,6 +185,58 @@ export default function GeneratorPage() {
     return (allotmentData.subjects && allotmentData.subjects.length > 0) ? allotmentData.subjects : subjects;
   }, [allotmentData.subjects, subjects]);
 
+  // Restrict subjects for the active class in the period modal
+  const classSubjectsForModal = useMemo(() => {
+    const subs = activeSubjects || subjects || [];
+    if (!selectedClassId || subs.length === 0) return subs;
+    const filtered = subs.filter((s) => {
+      const matchClassIds = Array.isArray(s.classIds) && (
+        s.classIds.includes(selectedClassId) || s.classIds.includes(String(selectedClassId))
+      );
+      if (matchClassIds) return true;
+      const matchTeachers = Array.isArray(s.assignedTeachers) && s.assignedTeachers.some(
+        (at) => String(at.classId) === String(selectedClassId)
+      );
+      if (matchTeachers) return true;
+      return false;
+    });
+    return filtered.length > 0 ? filtered : subs;
+  }, [activeSubjects, subjects, selectedClassId]);
+
+  // Restrict faculty to only allotted teachers for this class, with active subject teacher sorted first
+  const classTeachersForModal = useMemo(() => {
+    const activeStaff = (users || []).filter((u) => u.type === "teacher" || u.role === "teacher");
+    if (!selectedClassId || !subjects) return activeStaff;
+
+    const selectedSub = (subjects || []).find((s) => s.id === editingPeriodModal?.subjectId);
+    const allottedTeacherId = selectedSub?.assignedTeachers?.find(
+      (at) => String(at.classId) === String(selectedClassId)
+    )?.teacherId;
+
+    const classTeacherIds = new Set();
+    (subjects || []).forEach((s) => {
+      if (Array.isArray(s.assignedTeachers)) {
+        s.assignedTeachers.forEach((at) => {
+          if (String(at.classId) === String(selectedClassId) && at.teacherId) {
+            classTeacherIds.add(String(at.teacherId));
+          }
+        });
+      }
+    });
+
+    if (classTeacherIds.size === 0) return activeStaff;
+
+    const allottedFaculty = activeStaff.filter((t) => classTeacherIds.has(String(t.id)));
+    if (allottedTeacherId) {
+      return [...allottedFaculty].sort((a, b) => {
+        if (String(a.id) === String(allottedTeacherId)) return -1;
+        if (String(b.id) === String(allottedTeacherId)) return 1;
+        return a.name.localeCompare(b.name);
+      });
+    }
+    return allottedFaculty;
+  }, [users, selectedClassId, subjects, editingPeriodModal?.subjectId]);
+
   // 1. Run Pre-Generation Feasibility & Capacity Audit (US-15)
   const handleRunAudit = (overrideSettings = null) => {
     setIsAuditing(true);
@@ -1633,11 +1685,20 @@ export default function GeneratorPage() {
                 <select
                   value={editingPeriodModal.subjectId}
                   onChange={(e) => {
-                    const subObj = (subjects || []).find((s) => s.id === e.target.value);
+                    const subId = e.target.value;
+                    const subObj = (subjects || []).find((s) => s.id === subId);
+                    const assignedTeach = subObj?.assignedTeachers?.find(
+                      (at) => String(at.classId) === String(selectedClassId)
+                    );
+                    const teachObj = assignedTeach
+                      ? (users || []).find((u) => String(u.id) === String(assignedTeach.teacherId))
+                      : null;
+
                     setEditingPeriodModal((prev) => ({
                       ...prev,
-                      subjectId: e.target.value,
+                      subjectId: subId,
                       subjectName: subObj?.name || "",
+                      ...(teachObj ? { teacherId: teachObj.id, teacherName: teachObj.name } : {}),
                     }));
                   }}
                   required
@@ -1650,8 +1711,8 @@ export default function GeneratorPage() {
                     background: "#ffffff",
                   }}
                 >
-                  <option value="">-- Select Subject --</option>
-                  {(subjects || []).map((s) => (
+                  <option value="">-- Select Subject ({classSubjectsForModal.length} for this Class) --</option>
+                  {(classSubjectsForModal || []).map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
                     </option>
@@ -1683,14 +1744,19 @@ export default function GeneratorPage() {
                     background: "#ffffff",
                   }}
                 >
-                  <option value="">-- Select Faculty --</option>
-                  {(users || [])
-                    .filter((u) => u.type === "teacher" || u.role === "teacher")
-                    .map((t) => (
+                  <option value="">-- Select Allotted Faculty --</option>
+                  {(classTeachersForModal || []).map((t) => {
+                    const quota = teacherQuotas?.[t.id] || t.weeklyQuota;
+                    const isSubjectAllotted = subjects
+                      .find((s) => s.id === editingPeriodModal?.subjectId)
+                      ?.assignedTeachers?.some((at) => String(at.classId) === String(selectedClassId) && String(at.teacherId) === String(t.id));
+                    const label = `${t.name}${isSubjectAllotted ? " ⭐ (Allotted)" : ""}${quota ? ` • [${quota} per/wk]` : ""}`;
+                    return (
                       <option key={t.id} value={t.id}>
-                        {t.name}
+                        {label}
                       </option>
-                    ))}
+                    );
+                  })}
                 </select>
               </div>
 

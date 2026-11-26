@@ -136,8 +136,8 @@ export async function getWorkloadMatrix(tenantId) {
   return await repo.getWorkloadMatrix(tenantId);
 }
 
-export async function getMasterAllotmentMatrix(tenantId) {
-  return await repo.getMasterAllotmentMatrix(tenantId);
+export async function getMasterAllotmentMatrix(tenantId, filters = {}) {
+  return await repo.getMasterAllotmentMatrix(tenantId, filters);
 }
 
 export async function getSubjectQuotas(tenantId) {

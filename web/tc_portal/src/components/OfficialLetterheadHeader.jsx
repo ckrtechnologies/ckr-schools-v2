@@ -99,8 +99,9 @@ export default function OfficialLetterheadHeader({
     school.motto ||
     "";
 
+  const isVision = (school.slug || school.schoolSlug || localStorage.getItem("tenantSlug") || "").toLowerCase() === "vision";
   const rawLogo = school.logoUrl || school.logo_url;
-  const logoSrc = rawLogo ? resolveAssetUrl(rawLogo) : null;
+  const logoSrc = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/thearcschoollogo.jpeg");
 
   // Statutory Codes
   const affiliationBoard = school.affiliationBoard || school.affiliation_board || "CBSE";
@@ -184,7 +185,8 @@ export default function OfficialLetterheadHeader({
                 borderRadius: "4px"
               }}
               onError={(e) => {
-                e.target.src = "/logo.png";
+                e.target.onerror = null;
+                e.target.src = isVision ? "/vis_logo.png" : "/thearcschoollogo.jpeg";
               }}
             />
           </div>

@@ -299,7 +299,7 @@ export const generateReceiptPDF = async (paymentsInput, student, receipt, school
             (isVision ? "Pokharana Educational Trust's" : "Inspiring Excellence, Empowering Minds");
 
         const rawLogo = school?.logoUrl || school?.logo_url;
-        const logoUrl = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/logo.png");
+        const logoUrl = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/thearcschoollogo.jpeg");
         let logoBase64 = null;
         try {
             logoBase64 = await loadImageAsBase64(logoUrl);

@@ -165,7 +165,7 @@ export async function getWorkloadMatrixHandler(req, res, next) {
 
 export async function getMasterAllotmentMatrixHandler(req, res, next) {
   try {
-    const data = await service.getMasterAllotmentMatrix(req.tenant.id);
+    const data = await service.getMasterAllotmentMatrix(req.tenant.id, req.query);
     return res.status(200).json({ success: true, data });
   } catch (err) {
     next(err);

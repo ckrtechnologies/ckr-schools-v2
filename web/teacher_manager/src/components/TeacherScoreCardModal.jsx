@@ -1,5 +1,7 @@
-import React, { useRef } from "react";
+import React, { useRef, useState, useEffect } from "react";
 import { X, Printer, User } from "lucide-react";
+import { resolveAssetUrl, fetchSchoolProfile } from "../utils/branding.js";
+import { getTenantSlug } from "../services/api.js";
 
 export default function TeacherScoreCardModal({
   isOpen,
@@ -8,6 +10,15 @@ export default function TeacherScoreCardModal({
   loading
 }) {
   const printRef = useRef(null);
+  const [profile, setProfile] = useState(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchSchoolProfile(getTenantSlug()).then((p) => {
+        if (p) setProfile(p);
+      });
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -16,6 +27,18 @@ export default function TeacherScoreCardModal({
   };
 
   const { teacher, header, topics = [], summary } = scorecardData || {};
+
+  const isVision = (getTenantSlug() || "").toLowerCase() === "vision";
+  const defaultFallbackLogo = isVision ? "/vis_logo.png" : "/thearcschoollogo.jpeg";
+
+  const schoolName = (
+    header?.school_name ||
+    profile?.name ||
+    (isVision ? "Vision International School, Shirur" : "ARC School")
+  ).toUpperCase();
+
+  const rawLogo = header?.school_logo || profile?.logoUrl || profile?.logo_url;
+  const schoolLogo = rawLogo ? resolveAssetUrl(rawLogo) : defaultFallbackLogo;
 
   return (
     <div className="scorecard-modal-backdrop print-active">
@@ -66,21 +89,22 @@ export default function TeacherScoreCardModal({
                     <th colSpan={3}>
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "12px" }}>
                         <img
-                          src="/thearcschoollogo.jpeg"
-                          alt="Vision International School"
+                          src={schoolLogo}
+                          alt={schoolName}
                           style={{
                             width: "38px",
                             height: "38px",
                             borderRadius: "50%",
-                            objectFit: "cover",
-                            border: "1.5px solid #14532d",
+                            objectFit: "contain",
+                            border: "1.5px solid var(--primary, #14532d)",
                             background: "#ffffff"
                           }}
                           onError={(e) => {
-                            e.target.src = "/school_logo.png";
+                            e.target.onerror = null;
+                            e.target.src = defaultFallbackLogo;
                           }}
                         />
-                        <span>{header?.school_name || "VISION INTERNATIONAL SCHOOL, SHIRUR"}</span>
+                        <span>{schoolName}</span>
                       </div>
                     </th>
                   </tr>

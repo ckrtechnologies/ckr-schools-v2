@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Grid,
@@ -61,6 +61,8 @@ const MasterAllotmentMatrix = ({
   const [teacherSearchTerm, setTeacherSearchTerm] = useState("");
   const [savingAllotment, setSavingAllotment] = useState(false);
 
+  const [showAllSubjects, setShowAllSubjects] = useState(false);
+
   // Normalize classes ensuring label, classTeacher, and lists exist
   const normalizedClasses = useMemo(() => {
     return (classes || []).map((c) => ({
@@ -98,6 +100,7 @@ const MasterAllotmentMatrix = ({
           quota: alt.requiredQuota ?? alt.quota ?? null,
           classId: cid,
           subjectId: sid,
+          isAssigned: alt.isAssigned ?? Boolean(alt.scheduledPeriods > 0 || alt.requiredQuota > 0 || teacherObj.id),
           allTeachers: alt.assignedTeachers || [],
           status: alt.status,
         };
@@ -106,20 +109,44 @@ const MasterAllotmentMatrix = ({
     return map;
   }, [matrix]);
 
+  // Helper to determine whether a subject is in a given class's curriculum
+  const isSubjectInClass = useCallback((sub, classId) => {
+    if (!sub || !classId) return false;
+    if (sub.classIds && Array.isArray(sub.classIds) && sub.classIds.includes(classId)) {
+      return true;
+    }
+    const cell = activeMatrix[classId]?.[sub.id];
+    if (cell?.isAssigned) return true;
+    if (cell?.periods > 0 || (cell?.teacher && cell.teacher !== "")) return true;
+    if (cell?.quota !== null && cell?.quota !== undefined && cell?.quota !== "") return true;
+    return false;
+  }, [activeMatrix]);
+
+  const isClassFiltered = selectedClassId !== "ALL";
+
+  const isSubjectForSelectedClass = useCallback((s) => {
+    if (!isClassFiltered || showAllSubjects) return true;
+    return isSubjectInClass(s, selectedClassId);
+  }, [isClassFiltered, selectedClassId, showAllSubjects, isSubjectInClass]);
+
   // Separate subjects into the 2 exact categories from Subject Manager
   const academicSubjects = useMemo(() => {
-    return subjects.filter((s) => {
-      const cat = (s.category || "").toLowerCase();
-      return cat === "academics" || cat === "scholastic" || cat === "academic" || cat === "core";
-    });
-  }, [subjects]);
+    return subjects
+      .filter((s) => {
+        const cat = (s.category || "").toLowerCase();
+        return cat === "academics" || cat === "scholastic" || cat === "academic" || cat === "core";
+      })
+      .filter(isSubjectForSelectedClass);
+  }, [subjects, isSubjectForSelectedClass]);
 
   const coCurricularSubjects = useMemo(() => {
-    return subjects.filter((s) => {
-      const cat = (s.category || "").toLowerCase();
-      return !(cat === "academics" || cat === "scholastic" || cat === "academic" || cat === "core");
-    });
-  }, [subjects]);
+    return subjects
+      .filter((s) => {
+        const cat = (s.category || "").toLowerCase();
+        return !(cat === "academics" || cat === "scholastic" || cat === "academic" || cat === "core");
+      })
+      .filter(isSubjectForSelectedClass);
+  }, [subjects, isSubjectForSelectedClass]);
 
   // Search matching
   const isMatch = (sub, cell) => {
@@ -298,6 +325,16 @@ const MasterAllotmentMatrix = ({
       const teacherObj = teachers.find((t) => t.id === allotTeacherId);
       const teacherDisplay = teacherObj ? teacherObj.name : "Unassigned";
       const cls = normalizedClasses.find((c) => c.id === allotClassId) || classes.find((c) => c.id === allotClassId);
+
+      // Optimistically update the in-memory matrix cell for instant UI responsiveness
+      if (activeMatrix[allotClassId] && activeMatrix[allotClassId][allotSubjectId]) {
+        activeMatrix[allotClassId][allotSubjectId].teacher = teacherObj ? teacherObj.name : "";
+        activeMatrix[allotClassId][allotSubjectId].shortTeacher = teacherObj ? teacherObj.name.split(/\s+/)[0] : "";
+        activeMatrix[allotClassId][allotSubjectId].teacherId = allotTeacherId || null;
+        if (quotaVal !== null) {
+          activeMatrix[allotClassId][allotSubjectId].quota = quotaVal;
+        }
+      }
 
       toast.success(
         allotTeacherId
@@ -480,6 +517,29 @@ const MasterAllotmentMatrix = ({
               itemLabelSingular="class"
               itemLabelPlural="classes"
             />
+
+            {selectedClassId !== "ALL" && (
+              <button
+                type="button"
+                onClick={() => setShowAllSubjects(prev => !prev)}
+                className="btn-ghost"
+                style={{
+                  padding: "0.28rem 0.6rem",
+                  fontSize: "11px",
+                  fontWeight: "700",
+                  color: showAllSubjects ? "#15803d" : "#475569",
+                  background: showAllSubjects ? "rgba(22, 163, 74, 0.12)" : "#f1f5f9",
+                  border: "1px solid",
+                  borderColor: showAllSubjects ? "#86efac" : "#cbd5e1",
+                  borderRadius: "6px",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                }}
+                title={showAllSubjects ? "Currently showing all school subjects. Click to show only subjects assigned to this class." : "Click to view all school subjects"}
+              >
+                {showAllSubjects ? "Showing All School Subjects" : "Class Subjects Only"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -831,6 +891,7 @@ const MasterAllotmentMatrix = ({
                     {filteredClasses.map((c) => {
                       const cell = activeMatrix[c.id]?.[sub.id] || null;
                       const matched = isMatch(sub, cell);
+                      const isAssigned = isSubjectInClass(sub, c.id);
                       const periods = cell?.periods || 0;
                       const classQuota = cell?.quota;
                       const hasClassQuota = classQuota !== undefined && classQuota !== null && classQuota !== "";
@@ -850,9 +911,11 @@ const MasterAllotmentMatrix = ({
                             maxWidth: "135px",
                             boxSizing: "border-box",
                             cursor: "pointer",
-                            color: periods > 0 ? (isOverTarget ? "#b91c1c" : isTargetMet ? "#15803d" : "#0f172a") : "#94a3b8",
+                            color: !isAssigned ? "#94a3b8" : periods > 0 ? (isOverTarget ? "#b91c1c" : isTargetMet ? "#15803d" : "#0f172a") : "#94a3b8",
                             background: matched
                               ? "#fef08a"
+                              : !isAssigned
+                              ? "#f8fafc"
                               : periods > 0
                               ? isTargetMet
                                 ? "#f0fdf4"
@@ -865,7 +928,9 @@ const MasterAllotmentMatrix = ({
                             transition: "background 0.15s ease",
                           }}
                           title={
-                            hasClassQuota
+                            !isAssigned
+                              ? `Subject not in Class ${c.label}'s curriculum.`
+                              : hasClassQuota
                               ? `Class ${c.label} · ${sub.name}: ${periods} periods assigned / ${quotaNum} weekly quota. Click to allot teacher or edit quota.`
                               : `Class ${c.label} · ${sub.name}: ${periods} periods assigned. Click to allot teacher & quota.`
                           }
@@ -878,29 +943,35 @@ const MasterAllotmentMatrix = ({
                               gap: "3px",
                             }}
                           >
-                            <span
-                              style={{
-                                fontSize: "15px",
-                                fontWeight: "900",
-                                letterSpacing: "-0.01em",
-                              }}
-                            >
-                              {periods > 0 ? periods : "0"}
-                            </span>
-                            {hasClassQuota && (
-                              <span
-                                style={{
-                                  fontSize: "11px",
-                                  fontWeight: "800",
-                                  color: isTargetMet ? "#16a34a" : isOverTarget ? "#dc2626" : "#64748b",
-                                  opacity: 0.9,
-                                }}
-                              >
-                                /{quotaNum}
-                              </span>
-                            )}
-                            {isTargetMet && (
-                              <Check size={11} color="#16a34a" strokeWidth={3.2} />
+                            {!isAssigned ? (
+                              <span style={{ fontSize: "14px", fontWeight: "600", color: "#cbd5e1" }}>—</span>
+                            ) : (
+                              <>
+                                <span
+                                  style={{
+                                    fontSize: "15px",
+                                    fontWeight: "900",
+                                    letterSpacing: "-0.01em",
+                                  }}
+                                >
+                                  {periods > 0 ? periods : "0"}
+                                </span>
+                                {hasClassQuota && (
+                                  <span
+                                    style={{
+                                      fontSize: "11px",
+                                      fontWeight: "800",
+                                      color: isTargetMet ? "#16a34a" : isOverTarget ? "#dc2626" : "#64748b",
+                                      opacity: 0.9,
+                                    }}
+                                  >
+                                    /{quotaNum}
+                                  </span>
+                                )}
+                                {isTargetMet && (
+                                  <Check size={11} color="#16a34a" strokeWidth={3.2} />
+                                )}
+                              </>
                             )}
                           </div>
                         </td>
@@ -913,6 +984,7 @@ const MasterAllotmentMatrix = ({
                     {filteredClasses.map((c) => {
                       const cell = activeMatrix[c.id]?.[sub.id] || null;
                       const matched = isMatch(sub, cell);
+                      const isAssigned = isSubjectInClass(sub, c.id);
                       const teacherName = cell?.shortTeacher || cell?.teacher || "";
 
                       return (
@@ -928,9 +1000,11 @@ const MasterAllotmentMatrix = ({
                             minWidth: "110px",
                             maxWidth: "135px",
                             boxSizing: "border-box",
-                            color: teacherName ? "#166534" : "#94a3b8",
+                            color: !isAssigned ? "#94a3b8" : teacherName ? "#166534" : "#94a3b8",
                             background: matched
                               ? "#fde047"
+                              : !isAssigned
+                              ? "#f8fafc"
                               : teacherName
                               ? "#dcfce7"
                               : "transparent",
@@ -943,12 +1017,18 @@ const MasterAllotmentMatrix = ({
                             transition: "all 0.15s ease",
                           }}
                           title={
-                            cell?.teacher
+                            !isAssigned
+                              ? `Subject not in Class ${c.label}'s curriculum.`
+                              : cell?.teacher
                               ? `Assigned: ${cell.teacher} (${cell.periods || 0} periods). Click to reassign or edit quota.`
                               : `Unassigned. Click to allot teacher & quota.`
                           }
                         >
-                          {teacherName ? (
+                          {!isAssigned ? (
+                            <span style={{ fontSize: "9.5px", color: "#94a3b8", fontStyle: "italic" }}>
+                              Not in class
+                            </span>
+                          ) : teacherName ? (
                             <span
                               style={{
                                 display: "inline-flex",
@@ -1097,6 +1177,7 @@ const MasterAllotmentMatrix = ({
                     {filteredClasses.map((c) => {
                       const cell = activeMatrix[c.id]?.[sub.id] || null;
                       const matched = isMatch(sub, cell);
+                      const isAssigned = isSubjectInClass(sub, c.id);
                       const periods = cell?.periods || 0;
                       const classQuota = cell?.quota;
                       const hasClassQuota = classQuota !== undefined && classQuota !== null && classQuota !== "";
@@ -1116,9 +1197,11 @@ const MasterAllotmentMatrix = ({
                             maxWidth: "135px",
                             boxSizing: "border-box",
                             cursor: "pointer",
-                            color: periods > 0 ? (isOverTarget ? "#b91c1c" : isTargetMet ? "#15803d" : "#0f172a") : "#94a3b8",
+                            color: !isAssigned ? "#94a3b8" : periods > 0 ? (isOverTarget ? "#b91c1c" : isTargetMet ? "#15803d" : "#0f172a") : "#94a3b8",
                             background: matched
                               ? "#fef08a"
+                              : !isAssigned
+                              ? "#f8fafc"
                               : periods > 0
                               ? isTargetMet
                                 ? "#f0fdf4"
@@ -1131,7 +1214,9 @@ const MasterAllotmentMatrix = ({
                             transition: "background 0.15s ease",
                           }}
                           title={
-                            hasClassQuota
+                            !isAssigned
+                              ? `Subject not in Class ${c.label}'s curriculum.`
+                              : hasClassQuota
                               ? `Class ${c.label} · ${sub.name}: ${periods} periods assigned / ${quotaNum} weekly quota. Click to allot teacher or edit quota.`
                               : `Class ${c.label} · ${sub.name}: ${periods} periods assigned. Click to allot teacher & quota.`
                           }
@@ -1144,29 +1229,35 @@ const MasterAllotmentMatrix = ({
                               gap: "3px",
                             }}
                           >
-                            <span
-                              style={{
-                                fontSize: "15px",
-                                fontWeight: "900",
-                                letterSpacing: "-0.01em",
-                              }}
-                            >
-                              {periods > 0 ? periods : "0"}
-                            </span>
-                            {hasClassQuota && (
-                              <span
-                                style={{
-                                  fontSize: "11px",
-                                  fontWeight: "800",
-                                  color: isTargetMet ? "#16a34a" : isOverTarget ? "#dc2626" : "#64748b",
-                                  opacity: 0.9,
-                                }}
-                              >
-                                /{quotaNum}
-                              </span>
-                            )}
-                            {isTargetMet && (
-                              <Check size={11} color="#16a34a" strokeWidth={3.2} />
+                            {!isAssigned ? (
+                              <span style={{ fontSize: "14px", fontWeight: "600", color: "#cbd5e1" }}>—</span>
+                            ) : (
+                              <>
+                                <span
+                                  style={{
+                                    fontSize: "15px",
+                                    fontWeight: "900",
+                                    letterSpacing: "-0.01em",
+                                  }}
+                                >
+                                  {periods > 0 ? periods : "0"}
+                                </span>
+                                {hasClassQuota && (
+                                  <span
+                                    style={{
+                                      fontSize: "11px",
+                                      fontWeight: "800",
+                                      color: isTargetMet ? "#16a34a" : isOverTarget ? "#dc2626" : "#64748b",
+                                      opacity: 0.9,
+                                    }}
+                                  >
+                                    /{quotaNum}
+                                  </span>
+                                )}
+                                {isTargetMet && (
+                                  <Check size={11} color="#16a34a" strokeWidth={3.2} />
+                                )}
+                              </>
                             )}
                           </div>
                         </td>
@@ -1179,6 +1270,7 @@ const MasterAllotmentMatrix = ({
                     {filteredClasses.map((c) => {
                       const cell = activeMatrix[c.id]?.[sub.id] || null;
                       const matched = isMatch(sub, cell);
+                      const isAssigned = isSubjectInClass(sub, c.id);
                       const teacherName = cell?.shortTeacher || cell?.teacher || "";
 
                       return (
@@ -1194,9 +1286,11 @@ const MasterAllotmentMatrix = ({
                             minWidth: "110px",
                             maxWidth: "135px",
                             boxSizing: "border-box",
-                            color: teacherName ? "#166534" : "#94a3b8",
+                            color: !isAssigned ? "#94a3b8" : teacherName ? "#166534" : "#94a3b8",
                             background: matched
                               ? "#fde047"
+                              : !isAssigned
+                              ? "#f8fafc"
                               : teacherName
                               ? "#dcfce7"
                               : "transparent",
@@ -1209,12 +1303,18 @@ const MasterAllotmentMatrix = ({
                             transition: "all 0.15s ease",
                           }}
                           title={
-                            cell?.teacher
+                            !isAssigned
+                              ? `Subject not in Class ${c.label}'s curriculum.`
+                              : cell?.teacher
                               ? `Assigned: ${cell.teacher} (${cell.periods || 0} periods). Click to reassign or edit quota.`
                               : `Unassigned. Click to allot teacher & quota.`
                           }
                         >
-                          {teacherName ? (
+                          {!isAssigned ? (
+                            <span style={{ fontSize: "9.5px", color: "#94a3b8", fontStyle: "italic" }}>
+                              Not in class
+                            </span>
+                          ) : teacherName ? (
                             <span
                               style={{
                                 display: "inline-flex",

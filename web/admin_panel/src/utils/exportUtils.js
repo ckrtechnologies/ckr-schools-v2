@@ -103,13 +103,20 @@ export const exportToExcel = (data, fileName = "export", title = "Exported Data"
         if (!data || data.length === 0) return;
         const wb = XLSX.utils.book_new();
         const columns = Object.keys(data[0] || {});
-        const wsData = [
-            [title],
-            [],
-            columns,
-            ...data.map(item => columns.map(col => item[col]))
-        ];
-        const ws = XLSX.utils.aoa_to_sheet(wsData);
+        let ws;
+
+        // If title is explicitly null, false, or empty string, put headers directly on row 1 for bulk import compatibility
+        if (!title) {
+            ws = XLSX.utils.json_to_sheet(data);
+        } else {
+            const wsData = [
+                [title],
+                [],
+                columns,
+                ...data.map(item => columns.map(col => item[col]))
+            ];
+            ws = XLSX.utils.aoa_to_sheet(wsData);
+        }
         ws['!cols'] = columns.map(() => ({ wch: 20 }));
         XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
         XLSX.writeFile(wb, `${fileName}.xlsx`);
@@ -131,7 +138,7 @@ export const exportToPDF = async (columns, data, fileName = "export", title = "E
         const isVision = slug === 'vision';
         const schoolName = (storedSchool?.name || storedSchool?.schoolName || (isVision ? "Vision International School" : "ARC School")).toUpperCase();
         const rawLogo = storedSchool?.logoUrl || storedSchool?.logo_url;
-        const logoUrl = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/logo.png");
+        const logoUrl = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/thearcschoollogo.jpeg");
         let logoBase64 = null;
         try {
             logoBase64 = await loadImageAsBase64(logoUrl);
@@ -320,7 +327,7 @@ export const generateReceiptPDF = async (paymentsInput, student, receiptInput, s
             (isVision ? "Pokharana Educational Trust's" : "Inspiring Excellence, Empowering Minds");
 
         const rawLogo = school?.logoUrl || school?.logo_url;
-        const logoUrl = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/logo.png");
+        const logoUrl = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/thearcschoollogo.jpeg");
         let logoBase64 = null;
         try {
             logoBase64 = await loadImageAsBase64(logoUrl);

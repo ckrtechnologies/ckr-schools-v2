@@ -50,12 +50,13 @@ export default function SchoolLogo({
   // Normalize logo URL
   let logoUrl = school?.logo_url;
   
-  // ARC School special resolution
-  const isArc = school?.slug === 'arc' || 
-                school?.slug === 'vision' || 
-                school?.name?.toLowerCase()?.includes('arc');
+  // Tenant-specific fallback resolution
+  const isArc = school?.slug === 'arc' || school?.name?.toLowerCase()?.includes('arc');
+  const isVision = school?.slug === 'vision' || school?.name?.toLowerCase()?.includes('vision');
   if (isArc && (!logoUrl || hasError)) {
     logoUrl = '/thearcschoollogo.jpeg';
+  } else if (isVision && (!logoUrl || hasError)) {
+    logoUrl = '/vis_logo.png';
   }
 
   const initials = getSchoolInitials(school?.name);

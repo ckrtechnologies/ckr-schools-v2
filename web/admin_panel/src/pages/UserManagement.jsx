@@ -3,7 +3,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { useParams, useNavigate } from "react-router-dom";
 import { fetchUsers, fetchClasses, fetchNewUsers, fetchSubjects, fetchSubjectTeachers } from "../features/dataSlice";
 import CustomSelect from "../components/CustomSelect";
-import { Search, Plus, Edit, Trash2, Upload, FileSpreadsheet, FileText, ChevronUp, ChevronDown, ChevronsUpDown, Eye, BookOpen, Globe, ExternalLink } from "lucide-react";
+import { Search, Plus, Edit, Trash2, Upload, Download, FileSpreadsheet, FileText, ChevronUp, ChevronDown, ChevronsUpDown, Eye, BookOpen, Globe, ExternalLink } from "lucide-react";
 import { toast } from "react-toastify";
 import api, { deleteFile, getTenantSlug } from "../services/api";
 import { exportToExcel, exportToPDF } from "../utils/exportUtils";
@@ -586,24 +586,45 @@ const UserManagement = () => {
         const sheetName = workbook.SheetNames[0];
         const sheet = workbook.Sheets[sheetName];
         
-        const rawJsonRows = XLSX.utils.sheet_to_json(sheet, { defval: "", raw: false, dateNF: "yyyy-mm-dd" });
-        if (rawJsonRows.length === 0) {
+        // Read sheet as Array of Arrays to reliably locate header row
+        const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+        if (!aoa || aoa.length === 0) {
           setBulkUploadStatus("idle");
           return toast.error("Excel sheet is empty");
         }
 
-        const jsonRows = rawJsonRows.map(row => {
-          const normalizedRow = {};
-          for (let key in row) normalizedRow[key.trim()] = row[key];
-          return normalizedRow;
+        // Dynamically find header row (handles row 1 headers or files with top title banners)
+        let headerRowIdx = aoa.findIndex(r => 
+          Array.isArray(r) && r.some(cell => {
+            const clean = String(cell).replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+            return clean === "NAME" || clean === "ADNO" || clean === "CLASS" || clean === "MOB" || clean === "SRLNO" || clean === "STUDENTNAME";
+          })
+        );
+        if (headerRowIdx === -1) headerRowIdx = 0;
+
+        const headers = (aoa[headerRowIdx] || []).map(h => String(h || "").trim());
+        const dataRows = aoa.slice(headerRowIdx + 1);
+
+        const jsonRows = dataRows.filter(r => Array.isArray(r) && r.some(c => c !== null && c !== undefined && String(c).trim() !== "")).map(r => {
+          const row = {};
+          headers.forEach((h, idx) => {
+            if (h) row[h] = r[idx] !== undefined && r[idx] !== null ? String(r[idx]).trim() : "";
+          });
+          return row;
         });
+
+        if (jsonRows.length === 0) {
+          setBulkUploadStatus("idle");
+          return toast.error("No data rows found in Excel sheet");
+        }
 
         const tenantSlug = getTenantSlug() || "school";
 
         const mappedData = jsonRows.map(row => {
           const getVal = (...keys) => {
             for (const key of keys) {
-              const found = Object.keys(row).find(k => k.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() === key.replace(/[^a-zA-Z0-9]/g, '').toLowerCase());
+              const target = key.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+              const found = Object.keys(row).find(k => k.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() === target);
               if (found && row[found] !== undefined && row[found] !== null && String(row[found]).trim() !== "") {
                 return String(row[found]).trim();
               }
@@ -638,6 +659,19 @@ const UserManagement = () => {
             };
           }
 
+          // Parse class and section gracefully (handles both separate CLASS & SEC and combined "1 - MOONLIGHT")
+          let parsedClass = getVal("CLASS", "GRADE", "STANDARD", "ASSOCIATIONS", "CLASSNAME");
+          let parsedSec = getVal("SEC", "SECTION");
+          if (parsedClass && parsedClass.includes(" - ")) {
+            const parts = parsedClass.split(" - ");
+            parsedClass = parts[0]?.trim();
+            if (!parsedSec) parsedSec = parts[1]?.trim();
+          } else if (parsedClass && parsedClass.includes("-")) {
+            const parts = parsedClass.split("-");
+            parsedClass = parts[0]?.trim();
+            if (!parsedSec) parsedSec = parts[1]?.trim();
+          }
+
           const adNo = getVal("AD NO", "ADMISSIONNO", "ADMISSION_NUMBER", "ADMISSION NUMBER", "ROLLNO", "ENROLLMENTNO");
           const formSub = getVal("FORM SUBMITTED", "FORMSUBMITTED");
           const leaveSch = getVal("LEAVE SCHOOL", "LEAVESCHOOL");
@@ -646,8 +680,8 @@ const UserManagement = () => {
             type: type, 
             name: getVal("NAME", "STUDENTNAME", "FULLNAME"),
             admission_number: adNo,
-            className: getVal("CLASS", "CLASSNAME", "STANDARD", "GRADE"),
-            section: getVal("SEC", "SECTION"),
+            className: parsedClass,
+            section: parsedSec,
             house: getVal("HOUSE"),
             father_name: getVal("FATHER", "FATHERSNAME", "FATHERNAME"),
             mother_name: getVal("MOTHER", "MOTHERSNAME", "MOTHERNAME"),
@@ -750,7 +784,62 @@ const UserManagement = () => {
         "EMAIL": `john.doe@${currentTenant}.schoolkarma.com`,
       }];
     }
-    exportToExcel(sampleData, `${type}_bulk_upload_format`);
+    exportToExcel(sampleData, `${type}_bulk_upload_format`, null);
+  };
+
+  const handleExportBulkFormat = () => {
+    if (filteredUsers.length === 0) {
+      return toast.warn(`No ${type}s found to export`);
+    }
+
+    let bulkData = [];
+    if (type === 'student') {
+      bulkData = filteredUsers.map((u) => {
+        const cls = classes.find(c => c.id === (u.classes && u.classes[0]));
+        return {
+          "AD NO": u.admission_number || "",
+          "NAME": u.name || "",
+          "CLASS": cls ? (cls.className || cls.name || "") : (u.className || ""),
+          "SEC": cls ? (cls.section || "") : (u.section || ""),
+          "HOUSE": u.house || "",
+          "FATHER": u.father_name || "",
+          "MOTHER": u.mother_name || "",
+          "MOB": u.phone || "",
+          "ALTERNATE NUMBER": u.alternate_number || "",
+          "DOB": u.dob ? String(u.dob).split("T")[0] : "",
+          "BUS": u.bus_fee != null ? Number(u.bus_fee) : 0,
+          "DATE OF ADMISSION": u.admission_date ? String(u.admission_date).split("T")[0] : "",
+          "FORM SUBMITTED": u.form_submitted ? "SUBMITTED" : "NOT SUBMITTED",
+          "ADDRESS": u.address || "",
+          "LEAVE SCHOOL": u.leave_school ? "YES" : "NO",
+          "TC": u.tc_received ? "YES" : "",
+          "DATE": u.tc_date ? String(u.tc_date).split("T")[0] : "",
+          "SLC": u.slc_received ? "YES" : "",
+          "DATE_1": u.slc_date ? String(u.slc_date).split("T")[0] : "",
+          "CHARACTER CERTIFICATE": u.character_certificate_received ? "YES" : "",
+          "DATE_2": u.character_certificate_date ? String(u.character_certificate_date).split("T")[0] : "",
+        };
+      });
+    } else if (type === 'teacher') {
+      bulkData = filteredUsers.map((u, idx) => ({
+        "SRL NO": String(idx + 1),
+        "NAME": u.name || "",
+        "DOB": u.dob ? String(u.dob).split("T")[0] : "",
+        "MOB": u.phone || "",
+        "DOJ": u.doj ? String(u.doj).split("T")[0] : "",
+        "FATHERS/HUSBAND": u.father_spouse_name || "",
+        "EMAIL": u.email || "",
+        "ADDRESS": u.address || "",
+      }));
+    } else {
+      bulkData = filteredUsers.map((u) => ({
+        "NAME": u.name || "",
+        "MOB": u.phone || "",
+        "EMAIL": u.email || "",
+      }));
+    }
+
+    exportToExcel(bulkData, `${type}s_current_records_format`, null);
   };
 
   const getClassName = (classId) => {
@@ -964,6 +1053,9 @@ const UserManagement = () => {
             <>
               <button onClick={handleDownloadSample} className="btn btn-ghost" style={{ display: "flex", alignItems: "center" }}>
                 <FileSpreadsheet size={18} style={{ marginRight: "0.5rem" }} /> Download Format
+              </button>
+              <button onClick={handleExportBulkFormat} className="btn btn-ghost" style={{ display: "flex", alignItems: "center" }} title="Export all records in the exact bulk upload format">
+                <Download size={18} style={{ marginRight: "0.5rem" }} /> Export in Import Format
               </button>
               <button className="btn btn-secondary" onClick={() => setIsBulkUploadModalOpen(true)} style={{ display: "flex", alignItems: "center" }}>
                 <Upload size={18} style={{ marginRight: "0.5rem" }} /> Bulk Upload Excel
@@ -1842,6 +1934,9 @@ const UserManagement = () => {
                 <div style={{ display: "flex", gap: "1rem", marginBottom: "2rem" }}>
                   <button onClick={handleDownloadSample} className="btn btn-secondary" style={{ display: "flex", alignItems: "center" }}>
                     <FileSpreadsheet size={18} style={{ marginRight: "0.5rem" }} /> Download Sample
+                  </button>
+                  <button onClick={handleExportBulkFormat} className="btn btn-secondary" style={{ display: "flex", alignItems: "center" }}>
+                    <Download size={18} style={{ marginRight: "0.5rem" }} /> Export Current Records
                   </button>
                 </div>
                 

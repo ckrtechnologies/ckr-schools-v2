@@ -29,6 +29,7 @@ const PeriodModal = ({ isOpen, onClose, initialData = null, classId, date }) => 
   const [isAssembly, setIsAssembly] = useState(false);
   const [apiError, setApiError] = useState(null);
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
+  const [showAllTeachers, setShowAllTeachers] = useState(false);
 
   useEffect(() => {
     if (initialData) {
@@ -67,6 +68,7 @@ const PeriodModal = ({ isOpen, onClose, initialData = null, classId, date }) => 
       setIsBreak(false);
       setIsAssembly(false);
     }
+    setShowAllTeachers(false);
     setApiError(null);
     setHasAttemptedSubmit(false);
   }, [initialData, isOpen, subjects, teachers, rooms]);
@@ -121,9 +123,30 @@ const PeriodModal = ({ isOpen, onClose, initialData = null, classId, date }) => 
 
   const hasActiveConflict = conflictBlockers.length > 0;
 
-  // Real-time weekly quota enriched subject options
+  // Subjects strictly allotted / mapped to this class
+  const classSpecificSubjects = useMemo(() => {
+    if (!classId || !subjects || subjects.length === 0) return subjects || [];
+    const matched = (subjects || []).filter((s) => {
+      // 1. Direct match on s.classIds
+      if (Array.isArray(s.classIds) && (s.classIds.includes(classId) || s.classIds.includes(String(classId)))) {
+        return true;
+      }
+      // 2. Check if assignedTeachers includes this class
+      if (Array.isArray(s.assignedTeachers) && s.assignedTeachers.some((at) => String(at.classId) === String(classId))) {
+        return true;
+      }
+      // 3. Check if classSubjectQuotas has a configured quota for this class
+      const q = getSubjectQuotaForClass(classId, s.name, classSubjectQuotas, subjects) ??
+                getSubjectQuotaForClass(classId, s.id, classSubjectQuotas, subjects);
+      if (q !== null && q !== undefined && Number(q) > 0) return true;
+      return false;
+    });
+    return matched.length > 0 ? matched : (subjects || []);
+  }, [subjects, classId, classSubjectQuotas]);
+
+  // Real-time weekly quota enriched subject options (only for this class)
   const subjectOptions = useMemo(() => {
-    return (subjects || []).map((sub) => {
+    return classSpecificSubjects.map((sub) => {
       const quota =
         getSubjectQuotaForClass(classId, sub.name, classSubjectQuotas, subjects) ??
         getSubjectQuotaForClass(classId, sub.id, classSubjectQuotas, subjects) ??
@@ -159,13 +182,63 @@ const PeriodModal = ({ isOpen, onClose, initialData = null, classId, date }) => 
         initials: sub.name.slice(0, 3).toUpperCase(),
       };
     });
-  }, [subjects, classId, classSubjectQuotas, weekStart, weekEnd, timeTables, initialData]);
+  }, [classSpecificSubjects, classId, classSubjectQuotas, weekStart, weekEnd, timeTables, initialData, subjects]);
+
+  // Determine which teacher is specifically allotted for this class + selected subject
+  const allottedTeacherIdForSubject = useMemo(() => {
+    if (!classId || !subject || !subjects) return null;
+    const cleanSub = (subject || "").trim().toLowerCase();
+    const subObj = subjects.find(
+      (s) => (s.name || "").trim().toLowerCase() === cleanSub || String(s.id) === String(subject)
+    );
+    if (!subObj || !Array.isArray(subObj.assignedTeachers)) return null;
+    const assignment = subObj.assignedTeachers.find(
+      (at) => String(at.classId) === String(classId)
+    );
+    return assignment?.teacherId ? String(assignment.teacherId) : null;
+  }, [classId, subject, subjects]);
+
+  // All teacher IDs allotted to this class across any subject
+  const classAllottedTeacherIds = useMemo(() => {
+    const ids = new Set();
+    if (!classId || !subjects) return ids;
+    subjects.forEach((s) => {
+      if (Array.isArray(s.assignedTeachers)) {
+        s.assignedTeachers.forEach((at) => {
+          if (String(at.classId) === String(classId) && at.teacherId) {
+            ids.add(String(at.teacherId));
+          }
+        });
+      }
+    });
+    return ids;
+  }, [classId, subjects]);
+
+  // Teachers to display: By default, ONLY teachers allotted to this class (or all if none mapped yet or toggled)
+  const displayTeachers = useMemo(() => {
+    if (showAllTeachers || classAllottedTeacherIds.size === 0) {
+      return teachers || [];
+    }
+    // Filter to only teachers allotted to this class
+    const classFaculty = (teachers || []).filter((t) => classAllottedTeacherIds.has(String(t.id)));
+
+    // Sort so the specifically allotted teacher for the active subject comes first
+    if (allottedTeacherIdForSubject) {
+      return [...classFaculty].sort((a, b) => {
+        if (String(a.id) === allottedTeacherIdForSubject) return -1;
+        if (String(b.id) === allottedTeacherIdForSubject) return 1;
+        return a.name.localeCompare(b.name);
+      });
+    }
+    return classFaculty;
+  }, [teachers, showAllTeachers, classAllottedTeacherIds, allottedTeacherIdForSubject]);
 
   // Real-time weekly quota enriched teacher options
   const teacherOptions = useMemo(() => {
     return [
       { value: "", label: "Unassigned / Optional", badge: "None", initials: "--" },
-      ...(teachers || []).map((t) => {
+      ...displayTeachers.map((t) => {
+        const isSubjectAllotted = allottedTeacherIdForSubject && String(t.id) === allottedTeacherIdForSubject;
         const quota = getTeacherQuota(t.id, teacherQuotas, teachers);
         const isConfigured = quota !== null && quota !== undefined && Number(quota) > 0;
         const weekCount = isConfigured
@@ -196,26 +269,29 @@ const PeriodModal = ({ isOpen, onClose, initialData = null, classId, date }) => 
         let subtext = t.email || t.phone || "Quota not set";
         if (isConfigured) {
           const remaining = Number(quota) - weekCount;
-          badge = `${weekCount}/${quota} wk`;
-          subtext =
-            remaining > 0
-              ? `${todayCount} today • ${remaining} left this week`
-              : `${todayCount} today • Weekly quota reached`;
+          badge = isSubjectAllotted
+            ? `⭐ Allotted • ${weekCount}/${quota} wk`
+            : `${weekCount}/${quota} wk`;
+          subtext = isSubjectAllotted
+            ? `Allotted for ${subject} • ${todayCount} today • ${remaining} left`
+            : (remaining > 0
+                ? `${todayCount} today • ${remaining} left this week`
+                : `${todayCount} today • Weekly quota reached`);
         } else {
-          badge = "No Quota ⚠️";
-          subtext = `${todayCount} today • Quota not configured in Teacher Quotas`;
+          badge = isSubjectAllotted ? "⭐ Allotted (No Quota)" : "No Quota ⚠️";
+          subtext = `${todayCount} today • Quota not configured`;
         }
 
         return {
           value: t.id,
-          label: t.name,
+          label: isSubjectAllotted ? `${t.name} (Allotted)` : t.name,
           badge,
           subtext,
           initials: t.name.split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase(),
         };
       }),
     ];
-  }, [teachers, teacherQuotas, weekStart, weekEnd, timeTables, date, initialData]);
+  }, [displayTeachers, teacherQuotas, weekStart, weekEnd, timeTables, date, initialData, allottedTeacherIdForSubject, subject, teachers]);
 
   if (!isOpen) return null;
 
@@ -435,6 +511,19 @@ const PeriodModal = ({ isOpen, onClose, initialData = null, classId, date }) => 
                   onChange={(val) => {
                     setSubject(val);
                     setApiError(null);
+                    // Automatically auto-select allotted teacher for this class + selected subject
+                    if (val && !initialData) {
+                      const cleanSub = (val || "").trim().toLowerCase();
+                      const subObj = (subjects || []).find(
+                        (s) => (s.name || "").trim().toLowerCase() === cleanSub || String(s.id) === String(val)
+                      );
+                      const assignment = subObj?.assignedTeachers?.find(
+                        (at) => String(at.classId) === String(classId)
+                      );
+                      if (assignment?.teacherId) {
+                        setTeacher(String(assignment.teacherId));
+                      }
+                    }
                   }}
                   options={subjectOptions}
                   placeholder="Select Subject..."
@@ -466,6 +555,28 @@ const PeriodModal = ({ isOpen, onClose, initialData = null, classId, date }) => 
                   itemLabelSingular="teacher"
                   itemLabelPlural="teachers"
                 />
+                {classAllottedTeacherIds.size > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "4px", fontSize: "11px", color: "var(--text-secondary)" }}>
+                    <span>
+                      {showAllTeachers ? "Showing all faculty" : `Showing ${displayTeachers.length} allotted class teacher${displayTeachers.length !== 1 ? 's' : ''}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllTeachers(!showAllTeachers)}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: "var(--primary-color, #1b8b3b)",
+                        textDecoration: "underline",
+                        cursor: "pointer",
+                        padding: 0,
+                        fontSize: "11px"
+                      }}
+                    >
+                      {showAllTeachers ? "Only class faculty" : "Show all faculty"}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Room Number */}

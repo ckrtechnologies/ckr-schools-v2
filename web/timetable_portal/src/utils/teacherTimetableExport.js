@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import { resolveAssetUrl } from "./branding.js";
 
 const DAYS = [
   { key: "monday", label: "Monday" },
@@ -15,14 +16,17 @@ const getActiveSchool = (override) => {
   let school = override;
   if (!school) {
     try {
-      const stored = localStorage.getItem("adminUser") || localStorage.getItem("user");
+      const stored = localStorage.getItem("adminUser") || localStorage.getItem("user") || localStorage.getItem("schoolProfile");
       if (stored) school = JSON.parse(stored);
     } catch (e) {}
   }
-  const isVision = (school?.schoolSlug || school?.slug || "").toLowerCase() === "vision";
-  const schoolName = (school?.schoolName || school?.name || (isVision ? "Vision International School" : "School Campus"));
+  const slug = (school?.schoolSlug || school?.slug || localStorage.getItem("tenantSlug") || "").toLowerCase();
+  const isVision = slug === "vision";
+  const schoolName = (school?.schoolName || school?.name || (isVision ? "Vision International School" : "ARC School"));
   const trustName = school?.schoolMotto || school?.trustName || school?.motto || (isVision ? "Pokharana Educational Trust's" : "");
-  return { schoolName, trustName };
+  const rawLogo = school?.logoUrl || school?.logo_url;
+  const logoUrl = rawLogo ? resolveAssetUrl(rawLogo) : (isVision ? "/vis_logo.png" : "/thearcschoollogo.jpeg");
+  return { schoolName, trustName, logoUrl, isVision };
 };
 
 /**
@@ -60,15 +64,15 @@ export const exportTeacherRoutineToPDF = async (teacher, routineByDay = {}, time
   try {
     const doc = new jsPDF("landscape");
 
+    const { schoolName, trustName, logoUrl } = getActiveSchool();
+
     // Add Logo
-    const logoBase64 = await loadLogoAsBase64();
+    const logoBase64 = await loadLogoAsBase64(logoUrl);
     let textX = 14;
     if (logoBase64) {
       doc.addImage(logoBase64, "JPEG", 14, 8, 16, 16);
       textX = 33;
     }
-
-    const { schoolName, trustName } = getActiveSchool();
 
     // Header Title
     if (trustName) {
@@ -275,14 +279,14 @@ export const exportTeacherFullYearToPDF = async (teacher, sessions = [], academi
   try {
     const doc = new jsPDF("portrait");
 
-    const logoBase64 = await loadLogoAsBase64();
+    const { schoolName, trustName, logoUrl } = getActiveSchool();
+
+    const logoBase64 = await loadLogoAsBase64(logoUrl);
     let textX = 14;
     if (logoBase64) {
       doc.addImage(logoBase64, "JPEG", 14, 8, 16, 16);
       textX = 33;
     }
-
-    const { schoolName, trustName } = getActiveSchool();
 
     if (trustName) {
       doc.setFont("helvetica", "normal");
@@ -477,16 +481,16 @@ export const exportAllotmentMatrixToPDF = async (arg1 = [], arg2 = [], arg3 = {}
 
     const doc = new jsPDF("landscape", "mm", "a4");
 
+    const { schoolName, trustName, logoUrl } = getActiveSchool();
+
     // Add Official School Logo
-    const logoBase64 = await loadLogoAsBase64();
+    const logoBase64 = await loadLogoAsBase64(logoUrl);
     let textX = 14;
 
     if (logoBase64) {
       doc.addImage(logoBase64, "JPEG", 14, 7, 16, 16);
       textX = 33;
     }
-
-    const { schoolName, trustName } = getActiveSchool();
 
     if (trustName) {
       doc.setFont("helvetica", "normal");

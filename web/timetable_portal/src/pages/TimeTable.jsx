@@ -385,6 +385,7 @@ export default function TimeTable() {
   const [timeSubject, setTimeSubject] = useState({ date: "", subject: "", initialTime: "", finalTime: "", teacher: "", isBreak: false, isAssembly: false, roomNumber: "" });
   const [classSubjectQuotas, setClassSubjectQuotas] = useState({});
   const [teacherQuotas, setTeacherQuotas] = useState({});
+  const [showAllFaculty, setShowAllFaculty] = useState(false);
 
   useEffect(() => {
     dispatch(fetchTimeTables());
@@ -488,7 +489,22 @@ export default function TimeTable() {
 
   // Real-time enriched subjects with weekly quota status: [2/5 (3 left)] or [No Quota ⚠️]
   const enrichedSubjectOptions = useMemo(() => {
-    const classSubjects = subjects?.filter((s) => s.classIds?.includes(selectedClass)) || [];
+    const classSubjects = (subjects || []).filter((s) => {
+      const matchClassIds = Array.isArray(s.classIds) && (
+        s.classIds.includes(selectedClass) || s.classIds.includes(String(selectedClass))
+      );
+      if (matchClassIds) return true;
+      const matchTeachers = Array.isArray(s.assignedTeachers) && s.assignedTeachers.some(
+        (at) => String(at.classId) === String(selectedClass)
+      );
+      if (matchTeachers) return true;
+      const quota =
+        getSubjectQuotaForClass(selectedClass, s.name, classSubjectQuotas, subjects) ??
+        getSubjectQuotaForClass(selectedClass, s.id, classSubjectQuotas, subjects);
+      if (quota !== null && quota !== undefined && Number(quota) > 0) return true;
+      return false;
+    });
+
     const subjectsToUse = classSubjects.length > 0 ? classSubjects : (subjects || []);
     const activeClassTT = timeTables?.find((tt) => String(tt.classId) === String(selectedClass));
 
@@ -548,9 +564,56 @@ export default function TimeTable() {
     });
   }, [subjects, selectedClass, timeTables, activeWeekStart, activeWeekEnd, classSubjectQuotas, editingPeriodId]);
 
+  // All teacher IDs allotted to selectedClass
+  const classAllottedTeacherIds = useMemo(() => {
+    const ids = new Set();
+    if (!selectedClass || !subjects) return ids;
+    subjects.forEach((s) => {
+      if (Array.isArray(s.assignedTeachers)) {
+        s.assignedTeachers.forEach((at) => {
+          if (String(at.classId) === String(selectedClass) && at.teacherId) {
+            ids.add(String(at.teacherId));
+          }
+        });
+      }
+    });
+    return ids;
+  }, [selectedClass, subjects]);
+
+  // Specific teacher allotted for current class + selected subject
+  const allottedTeacherIdForSubject = useMemo(() => {
+    if (!selectedClass || !timeSubject.subject || !subjects) return null;
+    const cleanSub = (timeSubject.subject || "").trim().toLowerCase();
+    const subObj = subjects.find(
+      (s) => (s.name || "").trim().toLowerCase() === cleanSub || String(s.id) === String(timeSubject.subject)
+    );
+    if (!subObj || !Array.isArray(subObj.assignedTeachers)) return null;
+    const assignment = subObj.assignedTeachers.find(
+      (at) => String(at.classId) === String(selectedClass)
+    );
+    return assignment?.teacherId ? String(assignment.teacherId) : null;
+  }, [selectedClass, timeSubject.subject, subjects]);
+
+  // Faculty list to enrich: restricted to allotted teachers for this class unless toggled or none mapped
+  const facultyToUse = useMemo(() => {
+    if (showAllFaculty || classAllottedTeacherIds.size === 0) {
+      return allTeachers;
+    }
+    const classFaculty = allTeachers.filter((t) => classAllottedTeacherIds.has(String(t.id)));
+    if (allottedTeacherIdForSubject) {
+      return [...classFaculty].sort((a, b) => {
+        if (String(a.id) === allottedTeacherIdForSubject) return -1;
+        if (String(b.id) === allottedTeacherIdForSubject) return 1;
+        return a.name.localeCompare(b.name);
+      });
+    }
+    return classFaculty;
+  }, [allTeachers, showAllFaculty, classAllottedTeacherIds, allottedTeacherIdForSubject]);
+
   // Real-time enriched teachers with workload numbers [2 today • 14/wk] or clash [⚠️ Busy (Class)]
   const enrichedTeacherOptions = useMemo(() => {
-    return allTeachers.map((t) => {
+    return facultyToUse.map((t) => {
+      const isSubjectAllotted = allottedTeacherIdForSubject && String(t.id) === allottedTeacherIdForSubject;
       let clashingClass = null;
       if (currentSlotTime && modalActiveDate && timeTables) {
         for (const tt of timeTables) {
@@ -613,29 +676,31 @@ export default function TimeTable() {
         isClashing = true;
         isBlocked = true;
       } else if (!isConfigured) {
-        badge = `${todayCount} today • ${weekCount}/wk (No Quota ⚠️)`;
-        badgeBg = "#fffbeb";
-        badgeColor = "#b45309";
-        isBlocked = true;
+        badge = isSubjectAllotted ? `⭐ Allotted • ${todayCount} today • ${weekCount}/wk` : `${todayCount} today • ${weekCount}/wk (No Quota ⚠️)`;
+        badgeBg = isSubjectAllotted ? "#ecfdf5" : "#fffbeb";
+        badgeColor = isSubjectAllotted ? "#047857" : "#b45309";
+        isBlocked = !isSubjectAllotted;
       } else {
         const quotaNum = Number(quota);
         const remaining = quotaNum - weekCount;
         if (remaining <= 0) {
-          badge = `${todayCount} today • ${weekCount}/${quotaNum} (Full ⚠️)`;
+          badge = isSubjectAllotted ? `⭐ Allotted (Full • ${weekCount}/${quotaNum})` : `${todayCount} today • ${weekCount}/${quotaNum} (Full ⚠️)`;
           badgeBg = "#fef2f2";
           badgeColor = "#b91c1c";
           isBlocked = true;
         } else {
-          badge = `${todayCount} today • ${weekCount}/${quotaNum} (${remaining} left)`;
+          badge = isSubjectAllotted ? `⭐ Allotted • ${todayCount} today • ${weekCount}/${quotaNum} (${remaining} left)` : `${todayCount} today • ${weekCount}/${quotaNum} (${remaining} left)`;
           badgeBg = "#ecfdf5";
           badgeColor = "#047857";
         }
       }
 
+      const displayName = isSubjectAllotted ? `${t.name} ⭐ (Allotted)` : t.name;
+
       return {
         value: t.id,
-        label: t.name,
-        name: t.name,
+        label: displayName,
+        name: displayName,
         badge,
         badgeBg,
         badgeColor,
@@ -645,7 +710,7 @@ export default function TimeTable() {
         weekCount,
       };
     });
-  }, [allTeachers, timeTables, modalActiveDate, currentSlotTime, activeWeekStart, activeWeekEnd, teacherQuotas, editingPeriodId]);
+  }, [facultyToUse, timeTables, modalActiveDate, currentSlotTime, activeWeekStart, activeWeekEnd, teacherQuotas, editingPeriodId, allottedTeacherIdForSubject, allTeachers]);
 
   // Custom renderer for react-select options displaying name & informative pill with auto-fitting width
   const renderSelectOption = (option, { context }) => {
@@ -1793,6 +1858,28 @@ export default function TimeTable() {
                           formatOptionLabel={renderSelectOption}
                           filterOption={customFilterOption}
                         />
+                        {classAllottedTeacherIds.size > 0 && (
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "3px", fontSize: "11px", color: "var(--text-secondary)" }}>
+                            <span>
+                              {showAllFaculty ? "All faculty" : `${facultyToUse.length} allotted class faculty`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowAllFaculty(!showAllFaculty)}
+                              style={{
+                                background: "none",
+                                border: "none",
+                                color: "var(--primary-color, #1b8b3b)",
+                                textDecoration: "underline",
+                                cursor: "pointer",
+                                padding: 0,
+                                fontSize: "11px"
+                              }}
+                            >
+                              {showAllFaculty ? "Only class faculty" : "Show all faculty"}
+                            </button>
+                          </div>
+                        )}
                         {(() => {
                           const selT = enrichedTeacherOptions.find(t => t.value === timeSubject.teacher);
                           if (!selT) return null;
@@ -1817,7 +1904,21 @@ export default function TimeTable() {
                           styles={selectStylesRight}
                           options={enrichedSubjectOptions}
                           value={enrichedSubjectOptions.find(opt => opt.value === timeSubject.subject) || (timeSubject.subject ? { value: timeSubject.subject, label: timeSubject.subject } : null)}
-                          onChange={(option) => setTimeSubject({ ...timeSubject, subject: option ? option.value : "" })}
+                          onChange={(option) => {
+                            const newSub = option ? option.value : "";
+                            const cleanSub = (newSub || "").trim().toLowerCase();
+                            const subObj = (subjects || []).find(
+                              (s) => (s.name || "").trim().toLowerCase() === cleanSub || String(s.id) === String(newSub)
+                            );
+                            const assignedTeach = subObj?.assignedTeachers?.find(
+                              (at) => String(at.classId) === String(selectedClass)
+                            );
+                            setTimeSubject((prev) => ({
+                              ...prev,
+                              subject: newSub,
+                              ...(assignedTeach?.teacherId ? { teacher: String(assignedTeach.teacherId) } : {})
+                            }));
+                          }}
                           placeholder="Select Subject..."
                           noOptionsMessage={() => "No subjects assigned to this class"}
                           isClearable
@@ -1973,6 +2074,28 @@ export default function TimeTable() {
                         formatOptionLabel={renderSelectOption}
                         filterOption={customFilterOption}
                       />
+                      {classAllottedTeacherIds.size > 0 && (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "3px", fontSize: "11px", color: "var(--text-secondary)" }}>
+                          <span>
+                            {showAllFaculty ? "All faculty" : `${facultyToUse.length} allotted class faculty`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllFaculty(!showAllFaculty)}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "var(--primary-color, #1b8b3b)",
+                              textDecoration: "underline",
+                              cursor: "pointer",
+                              padding: 0,
+                              fontSize: "11px"
+                            }}
+                          >
+                            {showAllFaculty ? "Only class faculty" : "Show all faculty"}
+                          </button>
+                        </div>
+                      )}
                       {(() => {
                         const selT = enrichedTeacherOptions.find(t => t.value === timeSubject.teacher);
                         if (!selT) return null;
@@ -1997,7 +2120,21 @@ export default function TimeTable() {
                         styles={selectStylesRight}
                         options={enrichedSubjectOptions}
                         value={enrichedSubjectOptions.find(opt => opt.value === timeSubject.subject) || (timeSubject.subject ? { value: timeSubject.subject, label: timeSubject.subject } : null)}
-                        onChange={(option) => setTimeSubject({ ...timeSubject, subject: option ? option.value : "" })}
+                        onChange={(option) => {
+                          const newSub = option ? option.value : "";
+                          const cleanSub = (newSub || "").trim().toLowerCase();
+                          const subObj = (subjects || []).find(
+                            (s) => (s.name || "").trim().toLowerCase() === cleanSub || String(s.id) === String(newSub)
+                          );
+                          const assignedTeach = subObj?.assignedTeachers?.find(
+                            (at) => String(at.classId) === String(selectedClass)
+                          );
+                          setTimeSubject((prev) => ({
+                            ...prev,
+                            subject: newSub,
+                            ...(assignedTeach?.teacherId ? { teacher: String(assignedTeach.teacherId) } : {})
+                          }));
+                        }}
                         placeholder="Select Subject..."
                         noOptionsMessage={() => "No subjects assigned to this class"}
                         isClearable
@@ -2128,6 +2265,28 @@ export default function TimeTable() {
                         formatOptionLabel={renderSelectOption}
                         filterOption={customFilterOption}
                       />
+                      {classAllottedTeacherIds.size > 0 && (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "3px", fontSize: "11px", color: "var(--text-secondary)" }}>
+                          <span>
+                            {showAllFaculty ? "All faculty" : `${facultyToUse.length} allotted class faculty`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllFaculty(!showAllFaculty)}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              color: "var(--primary-color, #1b8b3b)",
+                              textDecoration: "underline",
+                              cursor: "pointer",
+                              padding: 0,
+                              fontSize: "11px"
+                            }}
+                          >
+                            {showAllFaculty ? "Only class faculty" : "Show all faculty"}
+                          </button>
+                        </div>
+                      )}
                       {(() => {
                         const selT = enrichedTeacherOptions.find(t => t.value === timeSubject.teacher);
                         if (!selT) return null;
@@ -2152,7 +2311,21 @@ export default function TimeTable() {
                         styles={selectStylesRight}
                         options={enrichedSubjectOptions}
                         value={enrichedSubjectOptions.find(opt => opt.value === timeSubject.subject) || (timeSubject.subject ? { value: timeSubject.subject, label: timeSubject.subject } : null)}
-                        onChange={(option) => setTimeSubject({ ...timeSubject, subject: option ? option.value : "" })}
+                        onChange={(option) => {
+                          const newSub = option ? option.value : "";
+                          const cleanSub = (newSub || "").trim().toLowerCase();
+                          const subObj = (subjects || []).find(
+                            (s) => (s.name || "").trim().toLowerCase() === cleanSub || String(s.id) === String(newSub)
+                          );
+                          const assignedTeach = subObj?.assignedTeachers?.find(
+                            (at) => String(at.classId) === String(selectedClass)
+                          );
+                          setTimeSubject((prev) => ({
+                            ...prev,
+                            subject: newSub,
+                            ...(assignedTeach?.teacherId ? { teacher: String(assignedTeach.teacherId) } : {})
+                          }));
+                        }}
                         placeholder="Select Subject..."
                         noOptionsMessage={() => "No subjects assigned to this class"}
                         isClearable

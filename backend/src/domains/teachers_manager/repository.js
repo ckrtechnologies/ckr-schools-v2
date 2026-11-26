@@ -282,7 +282,7 @@ export class TeachersManagerRepository {
          WHERE tenant_id = $1 AND id = $2;`,
         [tenantId, teacherId]
       ),
-      pgPool.query(`SELECT name FROM public.tenants WHERE id = $1;`, [tenantId]),
+      pgPool.query(`SELECT name, logo_url, slug, theme_color FROM public.tenants WHERE id = $1;`, [tenantId]),
       pgPool.query(
         `SELECT id, title, code, min_points, max_points, display_order
          FROM public.teacher_scoring_parameters
@@ -346,6 +346,7 @@ export class TeachersManagerRepository {
       },
       header: {
         school_name: schoolName,
+        school_logo: tenantRes.rows[0]?.logo_url || null,
         sub_title: `Monthly Score Board (${academicYear})`,
         month
       },
